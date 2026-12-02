@@ -93,9 +93,9 @@ This document uses these words with these meanings:
 
 The perfume dispenser sells one spray of perfume for each payment. The customer pays with a card or a phone at the Nayax payment device. Then the customer selects one of five perfumes with a push button. The controller energizes the related air pump for a set time.
 
-A screen shows promotional videos from a USB flash drive. This function is independent of the sales function.
+A screen shows promotional videos from a USB flash drive. After each video it shows one image from `arvella_image`, then one image from `client_image`. This function is independent of the sales function.
 
-A test mode lets a technician dispense without payment. In test mode, the unit also starts a Wi-Fi hotspot. A technician can use a phone to change the dispense time.
+A test mode lets a technician dispense without payment. In test mode, the unit also starts a Wi-Fi hotspot. A technician can use a phone to change the dispense time and the advertisement image time.
 
 ### 2.2 Block diagram
 
@@ -243,7 +243,7 @@ All parameters are in `config.py`.
 
 | Parameter | Value | Unit | Function |
 |---|---|---|---|
-| `VERSION` | `1.1.0` | — | Software version. The log shows it. |
+| `VERSION` | `1.2.0` | — | Software version. The log shows it. |
 | `TEST_MODE_HOLD_MS` | 20 000 | ms | Hold time of button 1 and button 5 to enter or exit test mode |
 | `RELAY_PINS` | 4, 17, 27, 22, 5 | BCM | Relay outputs |
 | `LED_PINS` | 26, 20, 8, 25, 23 | BCM | LED outputs |
@@ -264,8 +264,11 @@ All parameters are in `config.py`.
 | `HOTSPOT_IP` | 192.168.4.1 | — | Controller address on the hotspot network |
 | `RELAY_DURATION_MIN` | 100 | ms | Minimum dispense time that the portal accepts |
 | `RELAY_DURATION_MAX` | 10 000 | ms | Maximum dispense time that the portal accepts |
+| `IMAGE_DISPLAY_SECONDS` | 5 | s | Time each advertisement image stays on screen |
+| `IMAGE_DISPLAY_MIN` | 1 | s | Minimum image time that the portal accepts |
+| `IMAGE_DISPLAY_MAX` | 120 | s | Maximum image time that the portal accepts |
 
-The portal can change `RELAY_DURATION` while the software operates. For all other parameters, edit `config.py` and restart the service.
+The portal can change `RELAY_DURATION` and `IMAGE_DISPLAY_SECONDS` while the software operates. The dispenser uses a new dispense time at once. The video player uses a new image time on the next image. For all other parameters, edit `config.py` and restart the service.
 
 ---
 
@@ -483,16 +486,16 @@ When test mode stops, the software does these steps:
 
 | Request | Result |
 |---|---|
-| `GET /` | The page shows the current `RELAY_DURATION` and a form |
+| `GET /` | The page shows the current dispense time and image time, and a form |
 | `GET` to a different path | Redirect (HTTP 302) to `http://192.168.4.1/`. This makes the phone open the portal automatically. |
-| `POST /save`, field `v` | If `v` is an integer from 100 to 10 000: the software saves the value and shows a green message. If not: the software shows a red message and makes no change. |
+| `POST /save`, fields `v` and `image` | `v` is the dispense time in milliseconds (100 to 10 000). `image` is the advertisement time in seconds (1 to 120). When both values are valid, the software saves them and shows a green message. When a value is not valid, the software shows a red message and makes no change. |
 | `POST` to a different path | HTTP 404 |
 
-The software saves a new value as follows:
+The software saves new values as follows:
 
 1. It writes a new copy of `config.py` to a temporary file.
 2. It replaces `config.py` with the temporary file in one operation. A power failure cannot leave a partial file.
-3. It applies the new value at once. A restart is not necessary.
+3. It applies the dispense time at once. A restart is not necessary. The video player reads the image time from `config.py` before it shows the next image.
 
 ### 7.5 Procedure — Change the dispense time
 
@@ -501,10 +504,11 @@ The software saves a new value as follows:
 3. On a phone, connect to the Wi-Fi network `Dispenser-xxxxxxxx`. Use the QR code of the unit or the password.
 4. Wait for the portal page to open. If it does not open, open `http://192.168.4.1/` in a web browser.
 5. Type the new dispense time in milliseconds (100 to 10 000).
-6. Select **Save**.
-7. Make sure that the page shows the green message.
-8. Push a button to test the new dispense time.
-9. Stop test mode (refer to 5.4.4).
+6. Type the advertisement image time in seconds (1 to 120). The same time is used for the Arvella image and the client image.
+7. Select **Save**.
+8. Make sure that the page shows the green message.
+9. Push a button to test the new dispense time. The new image time appears on the next advertisement.
+10. Stop test mode (refer to 5.4.4).
 
 ### 7.6 Permissions
 
@@ -518,35 +522,45 @@ If you start the application as a different user, the hotspot does not start. Th
 
 ### 8.1 Function
 
-The video player shows videos from a USB flash drive in full screen. It plays the videos in alphabetical order, in a continuous loop, with no sound. It operates as a separate service. It does not communicate with the dispenser application.
+The video player shows videos from a USB flash drive in full screen. It plays the videos in alphabetical order, in a continuous loop, with no sound. After each video it shows one image from `arvella_image` for `IMAGE_DISPLAY_SECONDS`, then one image from `client_image` for the same time. Each folder advances on its own, in numerical order, and returns to the first image after the last image. It operates as a separate service. It reads the image time from `config.py`. It does not communicate with the dispenser application.
 
 ### 8.2 Parameters
 
 | Parameter | Value |
 |---|---|
 | Video folder | `video` in the root of the USB flash drive |
-| File types | `.mp4`, `.avi`, `.mov`, `.mkv`, `.m4v`, `.wmv`, `.flv`, `.webm` (upper or lower case) |
+| Video file types | `.mp4`, `.avi`, `.mov`, `.mkv`, `.m4v`, `.wmv`, `.flv`, `.webm` (upper or lower case) |
+| Arvella images | `arvella_image` in the root of the USB flash drive |
+| Client images | `client_image` in the root of the USB flash drive |
+| Image file types | `.jpg`, `.jpeg`, `.png`, `.bmp`, `.gif`, `.webp`, `.tif`, `.tiff` (upper or lower case) |
+| Image order | Numerical order of the number in the file name. `2.jpg` comes before `10.jpg`. Names without a number come after the numbered names, in alphabetical order. |
+| Image time | `IMAGE_DISPLAY_SECONDS` (default 5 s). The player re-reads `config.py` when the file changes. |
 | Mount points searched | `/media/pi`, `/media`, `/mnt/usb`, `/mnt`, then `/dev/sd*1` through `findmnt` |
 | USB check interval | 5 s |
 | Maximum wait for USB at startup | 300 s |
 | Player order of preference | `mpv`, `omxplayer`, `vlc` |
-| Watchdog time | Total duration of all videos + 120 s. If `ffprobe` is not installed: 600 s for each video. |
+| Watchdog time, videos only | Total duration of all videos + 120 s. If `ffprobe` is not installed: 600 s for each video. |
+| Watchdog time, with images | Each video: its duration + 120 s. Each image: the image time + 30 s. `mpv` stays running between files. |
 | Service start delay | 15 s (`ExecStartPre`) |
 
 ### 8.3 Behavior
 
-- **USB flash drive connected:** The player finds the videos and starts playback.
+- **USB flash drive connected:** The player finds the videos and starts playback. When an image folder has files, it shows the next image from `arvella_image` and then the next image from `client_image` after every video.
+- **Empty image folder:** That advertisement is skipped. When both image folders are empty, the videos play as one continuous playlist.
 - **USB flash drive removed:** The player stops the video at once. The service stops. `systemd` starts it again after 10 s. Then the service waits for the USB flash drive.
-- **Player frozen:** If the player operates longer than the watchdog time, the software stops it and starts it again.
+- **Player frozen:** If a file stays on screen longer than its watchdog time, the software stops that file and continues with the next one. With no images, it restarts the playlist.
 - **No video files:** The software writes a log message and examines the folder again after 10 s.
 - **No player installed:** The service stops with an error.
+- **`omxplayer`:** Videos play. Advertisement images require `mpv`.
 
 ### 8.4 Procedure — Prepare a USB flash drive
 
 1. Make a folder with the name `video` in the root of the USB flash drive.
 2. Copy the video files into the `video` folder.
 3. Give the files names in the playback order, for example `01-intro.mp4`, `02-offer.mp4`.
-4. Connect the USB flash drive to the controller.
+4. Make folders named `arvella_image` and `client_image` in the root of the USB flash drive.
+5. Copy the still images into those folders. Name them in display order, for example `1.jpg`, `2.jpg`, `3.jpg`.
+6. Connect the USB flash drive to the controller.
 
 ---
 

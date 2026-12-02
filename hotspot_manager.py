@@ -2,8 +2,9 @@
 """
 Hotspot and Captive Portal Manager
 Enables a temporary Wi-Fi access point with an HTTP portal for configuring
-RELAY_DURATION. Imported by perfume_dispenser.py; all network operations run
-in a background thread so the main button loop is never blocked.
+RELAY_DURATION and IMAGE_DISPLAY_SECONDS. Imported by perfume_dispenser.py;
+all network operations run in a background thread so the main button loop is
+never blocked.
 
 Requirements (run service as root, or grant sudoers rights for):
   nmcli, nft (or iptables), writes to /etc/NetworkManager/dnsmasq-shared.d/
@@ -82,18 +83,22 @@ _HTML = """\
   h2{{margin-bottom:4px}} p.sub{{margin-top:0;color:#666}}
   input[type=number]{{width:100%;padding:8px;font-size:1.1em;
                       box-sizing:border-box;border:1px solid #ccc;border-radius:4px}}
+  label{{display:block;margin-top:14px}}
   button{{width:100%;padding:10px;font-size:1.1em;background:#0071e3;color:#fff;
-          border:none;border-radius:6px;cursor:pointer;margin-top:8px}}
+          border:none;border-radius:6px;cursor:pointer;margin-top:16px}}
   button:active{{background:#005bb5}}
+  .hint{{color:#666;font-size:0.9em;margin:4px 0 0}}
   .ok {{background:#d4edda;color:#155724;padding:8px;border-radius:4px;margin-top:8px}}
   .err{{background:#f8d7da;color:#721c24;padding:8px;border-radius:4px;margin-top:8px}}
 </style></head><body>
 <h2>Perfume Dispenser Setup</h2>
-<p class="sub">Configure spray duration</p>
-<p>Current <b>RELAY_DURATION</b>: <b>{cur} ms</b></p>
+<p class="sub">Configure spray and advertisement timing</p>
 <form method="POST" action="/save">
-  <label>New duration in milliseconds ({mn}–{mx}):<br>
+  <label>Spray duration in milliseconds ({mn}–{mx}):<br>
   <input type="number" name="v" value="{cur}" min="{mn}" max="{mx}" required></label>
+  <label>Advertisement image duration in seconds ({imn}–{imx}):<br>
+  <input type="number" name="image" value="{icur}" min="{imn}" max="{imx}" required>
+  <p class="hint">After each video, one Arvella image is shown, then one client image. Each stays on screen for this many seconds. The new time is used on the next image.</p></label>
   <button type="submit">Save</button>
 </form>
 {msg}
@@ -123,7 +128,13 @@ class _Handler(BaseHTTPRequestHandler):
     def _page(self, msg: str = "") -> str:
         mn = getattr(config, "RELAY_DURATION_MIN", 100)
         mx = getattr(config, "RELAY_DURATION_MAX", 10_000)
-        return _HTML.format(cur=config.RELAY_DURATION, mn=mn, mx=mx, msg=msg)
+        imn = getattr(config, "IMAGE_DISPLAY_MIN", 1)
+        imx = getattr(config, "IMAGE_DISPLAY_MAX", 120)
+        icur = getattr(config, "IMAGE_DISPLAY_SECONDS", 5)
+        return _HTML.format(
+            cur=config.RELAY_DURATION, mn=mn, mx=mx,
+            icur=icur, imn=imn, imx=imx, msg=msg,
+        )
 
     # ---- GET ----
 
@@ -146,26 +157,57 @@ class _Handler(BaseHTTPRequestHandler):
 
         n    = int(self.headers.get("Content-Length", 0))
         body = self.rfile.read(n).decode(errors="replace")
-        raw  = parse_qs(body).get("v", [""])[0].strip()
+        fields = parse_qs(body)
+        relay_raw = fields.get("v", [""])[0].strip()
+        image_raw = fields.get("image", [""])[0].strip()
 
         mn = getattr(config, "RELAY_DURATION_MIN", 100)
         mx = getattr(config, "RELAY_DURATION_MAX", 10_000)
-        try:
-            val = int(raw)
-            if not (mn <= val <= mx):
-                raise ValueError("out of range")
-            self.manager._write_relay_duration(val)
-            msg = f'<div class="ok">&#10003; Saved — RELAY_DURATION = {val} ms</div>'
-            print(f"[hotspot] RELAY_DURATION updated → {val} ms", flush=True)
-        except (ValueError, TypeError):
-            msg = (f'<div class="err">&#10007; Invalid value. '
-                   f'Enter an integer between {mn} and {mx}.</div>')
-            print(f"[hotspot] Rejected invalid RELAY_DURATION submission: {raw!r}", flush=True)
+        imn = getattr(config, "IMAGE_DISPLAY_MIN", 1)
+        imx = getattr(config, "IMAGE_DISPLAY_MAX", 120)
+
+        errors = []
+        relay = _bounded_int(relay_raw, mn, mx)
+        image = _bounded_int(image_raw, imn, imx)
+        if relay is None:
+            errors.append(f"Spray duration must be an integer from {mn} to {mx}.")
+        if image is None:
+            errors.append(f"Image duration must be an integer from {imn} to {imx}.")
+
+        if errors:
+            msg = '<div class="err">&#10007; ' + "<br>".join(errors) + "</div>"
+            print(f"[hotspot] Rejected setup submission: "
+                  f"spray={relay_raw!r} image={image_raw!r}", flush=True)
+        else:
+            try:
+                self.manager._write_config_ints({
+                    "RELAY_DURATION": relay,
+                    "IMAGE_DISPLAY_SECONDS": image,
+                })
+            except RuntimeError as exc:
+                msg = f'<div class="err">&#10007; Could not save ({exc}).</div>'
+                print(f"[hotspot] Save failed: {exc}", flush=True)
+            else:
+                msg = (f'<div class="ok">&#10003; Saved — spray {relay} ms, '
+                       f'advertisement {image} s</div>')
+                print(f"[hotspot] RELAY_DURATION → {relay} ms, "
+                      f"IMAGE_DISPLAY_SECONDS → {image} s", flush=True)
 
         self._send(200, self._page(msg))
 
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
+
+def _bounded_int(raw: str, low: int, high: int) -> int | None:
+    """Return the integer when it is inside the inclusive range, else None."""
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return None
+    if low <= value <= high:
+        return value
+    return None
+
 
 def _run(args: list, check: bool = False) -> int:
     """Run a command, return its exit code.  Failures are only raised if check=True."""
@@ -329,30 +371,34 @@ class HotspotManager:
 
     # ---- config update ----
 
-    def _write_relay_duration(self, value: int):
+    def _write_config_ints(self, updates: dict):
         """
-        Atomically update RELAY_DURATION in config.py and apply the new value
-        to the running process immediately (no restart required).
+        Atomically update integer assignments in config.py and apply them in
+        this process. The video player is a separate process; it re-reads the
+        file itself.
         """
         path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.py")
         with open(path) as f:
             text = f.read()
 
-        new_text = re.sub(
-            r"^(RELAY_DURATION\s*=\s*)\d+",
-            lambda m: f"{m.group(1)}{value}",
-            text,
-            flags=re.MULTILINE,
-        )
-        if new_text == text:
-            raise RuntimeError("RELAY_DURATION assignment not found in config.py")
+        for name, value in updates.items():
+            text, count = re.subn(
+                rf"^({re.escape(name)}\s*=\s*)\d+",
+                lambda m, v=value: f"{m.group(1)}{v}",
+                text,
+                count=1,
+                flags=re.MULTILINE,
+            )
+            if count != 1:
+                raise RuntimeError(f"{name} assignment not found in config.py")
 
         # Atomic write: write to tmp then rename (never leaves a partial file)
         dir_ = os.path.dirname(path)
         with tempfile.NamedTemporaryFile(
                 "w", dir=dir_, delete=False, suffix=".tmp") as tmp:
-            tmp.write(new_text)
+            tmp.write(text)
             tmp_path = tmp.name
         os.replace(tmp_path, path)          # atomic on POSIX
 
-        config.RELAY_DURATION = value       # live update — no restart needed
+        for name, value in updates.items():
+            setattr(config, name, value)    # live update — no restart needed

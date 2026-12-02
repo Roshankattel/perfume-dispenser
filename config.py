@@ -4,7 +4,7 @@ All pin assignments are configurable here
 """
 
 # Software version
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 
 # Test mode configuration
 # Hold button 1 + button 5 simultaneously for this duration to toggle test mode
@@ -64,6 +64,12 @@ HOTSPOT_PASSWORD = "432FACC99AD" # WPA2 password (minimum 8 characters)
 HOTSPOT_IP = "192.168.4.1"      # Gateway / portal IP on the hotspot network
 RELAY_DURATION_MIN = 100        # ms — minimum accepted RELAY_DURATION via portal
 RELAY_DURATION_MAX = 10_000     # ms — maximum accepted RELAY_DURATION via portal
+
+# Seconds each advertisement image stays on screen after a video.
+# The portal writes this value. The video player reads it before each advertisement image.
+IMAGE_DISPLAY_SECONDS = 5
+IMAGE_DISPLAY_MIN = 1           # s — minimum accepted image time via portal
+IMAGE_DISPLAY_MAX = 120         # s — maximum accepted image time via portal
 
 # Number of components
 NUM_RELAYS = len(RELAY_PINS)

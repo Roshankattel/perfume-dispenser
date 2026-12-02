@@ -130,17 +130,18 @@ The rule is written to `/etc/sudoers.d/video-player-mount`.
 
 ## 8 Prepare the USB flash drive
 
-The player only plays files from the **first partition**, and only from a folder named `video`.
+The player only plays files from the **first partition**. Videos come from a folder named `video`. Advertisement images come from `arvella_image` and `client_image` in the same place.
 
 1. Copy the `video` folder off the stick before you erase it.
 2. On a Mac, open Disk Utility, choose **View → Show All Devices**, and select the physical USB drive.
 3. Erase it. Set **Format** to **MS-DOS (FAT)** and **Scheme** to **Master Boot Record**.
 4. Create a folder named `video` on the stick and copy the video files into that folder.
-5. Eject the stick and plug it into the Pi.
+5. Create `arvella_image` and `client_image` next to `video` and copy the still images into them. Name the images in numerical order, for example `1.jpg`, `2.jpg`, `10.jpg`.
+6. Eject the stick and plug it into the Pi.
 
 A stick that was formatted on a Mac often has a small EFI partition first and the videos on the second partition. The player does not use that second partition. After the erase above, the stick has one partition, `sda1`.
 
-Supported file types are `.mp4`, `.avi`, `.mov`, `.mkv`, `.m4v`, `.wmv`, `.flv`, and `.webm`. Files are played in alphabetical order, with no sound, in a loop.
+Supported video types are `.mp4`, `.avi`, `.mov`, `.mkv`, `.m4v`, `.wmv`, `.flv`, and `.webm`. Videos play in alphabetical order, with no sound, in a loop. After each video, `mpv` shows the next image from `arvella_image` and then the next image from `client_image`. Image types are `.jpg`, `.jpeg`, `.png`, `.bmp`, `.gif`, `.webp`, `.tif`, and `.tiff`. Each image stays on screen for the time set on the hotspot page (default 5 seconds).
 
 When the stick is inserted, the player mounts it at `/media/usb-video/sda1` and starts `mpv`. No desktop is required. The picture goes to the HDMI screen.
 
@@ -166,7 +167,7 @@ Video player log:
 sudo journalctl -u video-player -n 30 --no-pager
 ```
 
-With the stick inserted, the log shows `Mounting /dev/sda1` and `Starting mpv playlist`.
+With the stick inserted, the log shows `Mounting /dev/sda1` and `Starting mpv`.
 
 Other commands:
 

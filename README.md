@@ -129,7 +129,7 @@ If you prefer a simpler approach without systemd:
 
 ## Video Player Service (USB Video Playback)
 
-The video player automatically plays videos from a USB stick in fullscreen, in alphabetical order. It starts on boot, waits for the USB to be connected, and stops immediately if the USB is removed.
+The video player automatically plays videos from a USB stick in fullscreen, in alphabetical order. After each video it shows one image from `arvella_image`, then one image from `client_image`. It starts on boot, waits for the USB to be connected, and stops immediately if the USB is removed.
 
 ### Quick Installation
 
@@ -149,16 +149,34 @@ The video player automatically plays videos from a USB stick in fullscreen, in a
    - Create and enable the systemd service
    - Optionally start the service immediately
 
-3. **Prepare your USB stick**:
-   - Create a folder named `video` on the USB stick
-   - Place your video files (.mp4, .avi, .mov, .mkv, etc.) in that folder
-   - Videos will play in **alphabetical order**
+3. **Prepare your USB stick**. These three folders sit in the root of the stick:
+
+   ```text
+   USB stick/
+   ├── video/
+   │   ├── 01-intro.mp4
+   │   └── 02-offer.mp4
+   ├── arvella_image/
+   │   ├── 1.png
+   │   ├── 2.png
+   │   └── 10.png
+   └── client_image/
+       ├── 1.png
+       ├── 2.png
+       └── 10.png
+   ```
+
+   - Videos (`.mp4`, `.avi`, `.mov`, `.mkv`, `.m4v`, `.wmv`, `.flv`, `.webm`) play in **alphabetical order**.
+   - Images (`.jpg`, `.jpeg`, `.png`, `.bmp`, `.gif`, `.webp`, `.tif`, `.tiff`) play in **numerical order**. `2.png` comes before `10.png`. Each folder loops on its own.
+   - After every video, the screen shows the next image from `arvella_image`, then the next image from `client_image`. An empty folder is skipped.
+   - Each image stays on screen for the time set on the dispenser hotspot (default 5 seconds).
 
 ### Behavior
 
-- **USB connected**: Detects USB, reads videos from the `video` folder, plays in alphabetical order in fullscreen loop
-- **USB removed**: Stops video immediately (no resume)
+- **USB connected**: Detects the USB, plays videos from `video` in alphabetical order, and after each video shows the next image from `arvella_image` and then `client_image`
+- **USB removed**: Stops playback immediately (no resume)
 - **USB reconnected**: Service restarts automatically and waits for USB; when connected, plays again
+- **Image time**: Change "Advertisement image duration" on the hotspot page. The player uses the new time on the next image. No service restart is required
 
 ### Manual Installation
 
@@ -218,7 +236,7 @@ sudo systemctl disable video-player
 ### Video Player Troubleshooting
 
 - **No video player found**: Install mpv with `sudo apt-get install mpv`
-- **USB not detected**: Ensure the USB has a `video` folder with video files; check mount point with `ls /media/pi/`
+- **USB not detected**: The stick root must contain a `video` folder. Advertisement images belong in `arvella_image` and `client_image` beside it. Check the mount with `ls /media/pi/`
 - **Videos not playing**: Verify video format is supported (.mp4, .avi, .mov, .mkv, etc.)
 - **Display issues**: Ensure `DISPLAY=:0` is set if using a desktop environment
 
