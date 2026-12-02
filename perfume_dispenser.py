@@ -12,6 +12,7 @@ import sys
 from enum import Enum
 from typing import List, Optional
 import config
+from hotspot_manager import HotspotManager
 
 # Force unbuffered output for systemd logging
 sys.stdout = sys.__stdout__
@@ -107,6 +108,9 @@ class PerfumeDispenser:
         self.test_mode_hold_start = 0.0         # ms timestamp when combo hold started
         self.test_mode_last_flash = 0.0         # ms timestamp for test-mode LED flash
         self.test_mode_flash_state = False
+
+        # Hotspot is enabled only while test mode is active
+        self.hotspot = HotspotManager()
 
         # Threading
         self.running = True
@@ -592,8 +596,15 @@ class PerfumeDispenser:
         print(f"[TEST MODE] {label} TEST MODE  (v{config.VERSION})", flush=True)
         if self.test_mode:
             print("[TEST MODE] Nayax bypassed - press any button to dispense directly", flush=True)
+            print(f"[TEST MODE] Hotspot on — SSID: {config.HOTSPOT_SSID!r} | "
+                  f"portal: http://{config.HOTSPOT_IP}/", flush=True)
+            threading.Thread(target=self.hotspot.enable,
+                             daemon=True, name="hotspot-enable").start()
         else:
             print("[TEST MODE] Returning to normal operation", flush=True)
+            print("[TEST MODE] Hotspot off", flush=True)
+            threading.Thread(target=self.hotspot.disable,
+                             daemon=True, name="hotspot-disable").start()
         print(f"{'=' * 50}\n", flush=True)
 
         # 5 rapid flashes on all LEDs as confirmation
@@ -775,6 +786,10 @@ class PerfumeDispenser:
         """Cleanup GPIO and serial on exit"""
         print("Cleaning up...")
         self.running = False
+
+        # Shut down hotspot if active before restoring GPIO
+        if self.hotspot.is_active:
+            self.hotspot.disable()
         
         # Turn off all relays and LEDs
         for pin in self.relay_pins:
