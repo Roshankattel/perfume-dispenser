@@ -1,0 +1,26 @@
+[Unit]
+Description=Perfume Dispenser button and relay hardware test (button N -> relay N)
+# Do NOT enable this together with perfume-dispenser.service: both drive the
+# same button and relay GPIO pins. Disable the main service first.
+After=multi-user.target
+
+[Service]
+Type=simple
+# Root is used like perfume-dispenser.service: RPi.GPIO works as root on
+# Raspberry Pi OS without any extra group setup. (User=pi also works if pi is
+# in the "gpio" group.)
+User=root
+WorkingDirectory=/home/pi/perfume-dispenser
+ExecStart=/usr/bin/python3 -u /home/pi/perfume-dispenser/test_buttons.py
+# Restart only if the script crashes (non-zero exit / signal).
+Restart=on-failure
+RestartSec=5
+# SIGTERM is handled in test_buttons.py so all relays are switched off on stop.
+KillSignal=SIGTERM
+TimeoutStopSec=10
+StandardOutput=journal
+StandardError=journal
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target

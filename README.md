@@ -242,6 +242,108 @@ sudo systemctl disable video-player
 
 ---
 
+## Button and Relay Test Service (Electrician Check)
+
+`test_buttons.py` is a standalone hardware check for the five buttons and the five relays. It is meant for a **dedicated test SD card**. The electrician puts that card in the Pi, powers it on, and presses each button. Each press switches on the matching relay and its LED, so wiring faults are found without payment hardware or the main application.
+
+### What it does
+
+- Starts automatically on boot through `test-buttons.service`
+- Watches all five button pins. Every press is printed to the log
+- A button press switches on its own relay and LED for **1350 milliseconds**, then switches both off
+- A press while that relay is already on is ignored
+- When the service stops, it forces all five relays and LEDs off
+
+### Button, relay and LED mapping
+
+| Button | Button GPIO (BCM) | Relay | Relay GPIO (BCM) | LED | LED GPIO (BCM) |
+|--------|-------------------|-------|------------------|-----|----------------|
+| 1 | 13 | 1 | 4 | 1 | 26 |
+| 2 | 21 | 2 | 17 | 2 | 20 |
+| 3 | 16 | 3 | 27 | 3 | 8 |
+| 4 | 7 | 4 | 22 | 4 | 25 |
+| 5 | 24 | 5 | 5 | 5 | 23 |
+
+Button N always drives relay N and LED N. LED N turns on at the same moment as relay N and turns off when the relay turns off. Relays and LEDs are switched on with a HIGH signal, the same as the main application.
+
+### Standalone
+
+`test_buttons.py` does not import `config.py` or any other project file. The pins and the 1350 millisecond duration are written inside the file. If the hardware changes, edit `BUTTON_PINS`, `RELAY_PINS`, `LED_PINS` and `RELAY_DURATION_MS` in `test_buttons.py` by hand. Changing the spray duration on the hotspot page has no effect on this tool.
+
+### Warning: do not run it with the main service
+
+`test-buttons.service` and `perfume-dispenser.service` use the same button and relay pins. **Never run both at the same time.** Two programs on one pin gives false presses and relays that switch unexpectedly. Disable the main service on the test SD card before you enable the test service.
+
+### Installation
+
+1. **Disable the main service** (skip this if it was never installed on this card):
+   ```bash
+   sudo systemctl disable --now perfume-dispenser.service
+   ```
+
+2. **Copy the service file**:
+   ```bash
+   cd ~/perfume-dispenser
+   sudo cp test-buttons.service /etc/systemd/system/
+   ```
+
+3. **Edit the service file** if the project is not in `/home/pi/perfume-dispenser`:
+   ```bash
+   sudo nano /etc/systemd/system/test-buttons.service
+   ```
+
+   Update `WorkingDirectory` and `ExecStart`:
+   ```ini
+   WorkingDirectory=/home/pi/perfume-dispenser
+   ExecStart=/usr/bin/python3 -u /home/pi/perfume-dispenser/test_buttons.py
+   ```
+
+4. **Reload systemd, enable and start the service**:
+   ```bash
+   sudo systemctl daemon-reload
+   sudo systemctl enable test-buttons.service
+   sudo systemctl start test-buttons.service
+   ```
+
+The service runs as `root`, like the main service. GPIO access works as root on Raspberry Pi OS without extra setup. It starts after the system is ready (`multi-user.target`) and restarts after 5 seconds if the script crashes.
+
+### Shutdown behavior
+
+systemd stops the service with a shutdown signal (`SIGTERM`). The script catches it, switches all five relays and LEDs off, and releases the GPIO pins. A relay or LED is never left on after `systemctl stop`, a reboot, or Ctrl+C.
+
+### Button Test Service Commands
+
+```bash
+# Check service status
+sudo systemctl status test-buttons
+
+# View live logs (shows each button press and relay on/off)
+sudo journalctl -u test-buttons -f
+
+# Stop the service (all relays switch off)
+sudo systemctl stop test-buttons
+
+# Disable autostart
+sudo systemctl disable test-buttons
+```
+
+You can also run it by hand without the service. Stop the service first, then:
+
+```bash
+python3 test_buttons.py            # pull-up buttons (connect to GND), default
+python3 test_buttons.py pulldown   # pull-down buttons (connect to 3.3V)
+python3 test_buttons.py raw        # print raw pin states every second, relays and LEDs stay off
+```
+
+### Return to normal operation
+
+```bash
+sudo systemctl disable --now test-buttons.service
+sudo systemctl enable --now perfume-dispenser.service
+```
+
+---
+
 ## Troubleshooting
 
 ### Service won't start

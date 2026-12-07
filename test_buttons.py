@@ -8,13 +8,24 @@ Usage:
     python3 test_buttons.py            # Default: pull-up (buttons connect to GND)
     python3 test_buttons.py pulldown   # Pull-down mode (buttons connect to 3.3V)
     python3 test_buttons.py raw        # Show raw pin state every second (no edge detect)
+
+Relays: in the default and "pulldown" modes, pressing button N also switches
+relay N on for RELAY_DURATION_MS (1350 ms), then off. Button 1 -> relay 1,
+... button 5 -> relay 5. LED N turns on together with relay N and turns off
+when the relay turns off. Pressing a button again while its relay is on is
+ignored. "raw" mode does not touch the relays or LEDs.
+
+This file is fully standalone: it does not import config.py or any other
+project file, so the pin numbers and duration below are fixed copies.
+Keep them in sync with config.py by hand if the hardware changes.
 """
 
 import RPi.GPIO as GPIO
+import signal
 import time
 import sys
 
-# ── Button pins from config ───────────────────────────────────────────────────
+# ── Button pins (BCM) ─────────────────────────────────────────────────────────
 BUTTON_PINS = [13, 21, 16, 7, 24]
 BUTTON_NAMES = ["Button 1 (GPIO 13)",
                 "Button 2 (GPIO 21)",
@@ -22,7 +33,51 @@ BUTTON_NAMES = ["Button 1 (GPIO 13)",
                 "Button 4 (GPIO  7)",
                 "Button 5 (GPIO 24)"]
 
+# ── Relay pins (BCM); relay i is driven by button i ───────────────────────────
+RELAY_PINS = [4, 17, 27, 22, 5]
+RELAY_DURATION_MS = 1350  # relay on-time per press
+
+# ── LED pins (BCM); LED i follows relay i (on and off together) ───────────────
+LED_PINS = [26, 20, 8, 25, 23]
+
 DEBOUNCE_MS = 50  # milliseconds
+
+# Time (time.monotonic) at which each relay must switch off; None = relay is off
+_relay_off_at = [None] * len(RELAY_PINS)
+
+
+def fire_relay(idx: int):
+    """Switch relay idx and its LED on (HIGH = on, as in perfume_dispenser.py)."""
+    if _relay_off_at[idx] is not None:
+        return  # already on; ignore repeat presses
+    GPIO.output(LED_PINS[idx], GPIO.HIGH)
+    GPIO.output(RELAY_PINS[idx], GPIO.HIGH)
+    _relay_off_at[idx] = time.monotonic() + RELAY_DURATION_MS / 1000
+    print(f"    → Relay {idx + 1} ON  (GPIO {RELAY_PINS[idx]}, "
+          f"LED GPIO {LED_PINS[idx]}, {RELAY_DURATION_MS} ms)", flush=True)
+
+
+def service_relays():
+    """Switch off any relay whose on-time has elapsed. Call from the main loop."""
+    now = time.monotonic()
+    for idx, off_at in enumerate(_relay_off_at):
+        if off_at is not None and now >= off_at:
+            GPIO.output(RELAY_PINS[idx], GPIO.LOW)
+            GPIO.output(LED_PINS[idx], GPIO.LOW)
+            _relay_off_at[idx] = None
+            print(f"    → Relay {idx + 1} OFF (GPIO {RELAY_PINS[idx]}, "
+                  f"LED GPIO {LED_PINS[idx]})", flush=True)
+
+
+def all_relays_off():
+    """Force every relay and LED off."""
+    for idx in range(len(RELAY_PINS)):
+        for pin in (RELAY_PINS[idx], LED_PINS[idx]):
+            try:
+                GPIO.output(pin, GPIO.LOW)
+            except RuntimeError:
+                pass  # pin was never set up as an output (setup failed early)
+        _relay_off_at[idx] = None
 
 
 def setup(mode: str):
@@ -41,6 +96,14 @@ def setup(mode: str):
     for pin in BUTTON_PINS:
         GPIO.setup(pin, GPIO.IN, pull_up_down=pud)
 
+    # Relays and LEDs: outputs, start OFF (LOW), same as perfume_dispenser.py
+    for pin in RELAY_PINS + LED_PINS:
+        GPIO.setup(pin, GPIO.OUT)
+        GPIO.output(pin, GPIO.LOW)
+    print(f"Relay pins (BCM): {RELAY_PINS}  "
+          f"(on for {RELAY_DURATION_MS} ms per press)")
+    print(f"LED   pins (BCM): {LED_PINS}  (LED N on while relay N is on)")
+
     return trigger_state
 
 
@@ -58,6 +121,7 @@ def test_edge_detection(trigger_state: int):
             if GPIO.input(channel) == trigger_state:
                 print(f"  ✓ PRESSED  → {BUTTON_NAMES[idx]}  (GPIO {channel})",
                       flush=True)
+                fire_relay(idx)
         return callback
 
     release_edge = GPIO.RISING if trigger_state == GPIO.LOW else GPIO.FALLING
@@ -80,7 +144,8 @@ def test_edge_detection(trigger_state: int):
 
     try:
         while True:
-            time.sleep(0.1)
+            service_relays()
+            time.sleep(0.01)
     except KeyboardInterrupt:
         pass
 
@@ -111,10 +176,12 @@ def test_polling(trigger_state: int):
                     if state == trigger_state:
                         print(f"  ✓ PRESSED  → {BUTTON_NAMES[i]}  (raw={state})",
                               flush=True)
+                        fire_relay(i)
                     else:
                         print(f"  ↑ released → {BUTTON_NAMES[i]}  (raw={state})",
                               flush=True)
                     prev_states[i] = state
+            service_relays()
             time.sleep(0.005)
     except KeyboardInterrupt:
         pass
@@ -165,7 +232,16 @@ def main():
     print("  Perfume Dispenser — Button Hardware Test")
     print("=" * 58)
     print(f"Button pins (BCM): {BUTTON_PINS}")
+    print(f"Relay  pins (BCM): {RELAY_PINS}  (button N -> relay N)")
+    print(f"LED    pins (BCM): {LED_PINS}  (LED N follows relay N)")
     print()
+
+    # systemd stops the service with SIGTERM. Turn it into KeyboardInterrupt so
+    # the finally block below runs and every relay is forced off.
+    def _on_sigterm(signum, frame):
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, _on_sigterm)
 
     try:
         if mode == "raw":
@@ -174,6 +250,8 @@ def main():
             trigger_state = setup(mode)
             test_polling(trigger_state)
     finally:
+        if mode != "raw":
+            all_relays_off()  # never leave a relay or LED on at exit
         GPIO.cleanup()
         print("\nGPIO cleaned up. Bye!")
 
